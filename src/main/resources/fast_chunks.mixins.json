@@ -1,0 +1,28 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "jockeyphilosopher.fast_chunks.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+  ],
+  "server": [
+  ],
+  "client": [
+    "BlockRenderManagerMixin",
+    "BlockMixin",
+    "ChunkBuilderMixin",
+    "ChunkCacheMixin",
+    "GameRendererMixin",
+    "TessellatorAccessor",
+    "TessellatorMixin",
+    "Vec3dMixin",
+    "WorldRegionMixin",
+    "WorldRendererMixin",
+    "WorldAccessor",
+    "VboPoolMixin",
+    "BoxMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

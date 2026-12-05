@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "fast_chunks",
+  "version": "${version}",
+
+  "name": "Fast Chunks",
+  "description": "Multithreaded chunk building for Minecraft Beta 1.7.3.",
+  "authors": [
+    "jockeyphilosopher"
+  ],
+  "contact": {
+    "homepage": "https://modrinth.com/project/fastchunks",
+    "sources": "https://github.com/KakashiS/Modern-Sounds-for-Beta"
+  },
+
+  "license": "MIT",
+  "icon": "assets/fast_chunks/icon.png",
+
+  "environment": "client",
+  "entrypoints": {
+    "stationapi:event_bus": [
+      "jockeyphilosopher.fast_chunks.events.init.InitListener"
+    ],
+    "gcapi3": [
+      "jockeyphilosopher.fast_chunks.Config"
+    ]
+  },
+  "mixins": [
+    "fast_chunks.mixins.json"
+  ],
+
+  "depends": {
+    "minecraft": "1.0.0-beta.7.3",
+    "stationapi": "*",
+    "gcapi3": "*"
+  }
+}
