@@ -11,11 +11,12 @@ public final class FastChunkScheduler {
     private FastChunkScheduler() {
     }
 
-    private static final float NEAR_DISTANCE_SQ = 256.0F;
+    private static final float NEAR_BOUNDS_DIST_SQ = 64.0F;
     private static final int MAX_FAR_PER_CALL = 64;
     private static final int MAX_IN_FLIGHT = 48;
     private static final double OUT_OF_VIEW_PENALTY = 1.0E9;
     private static final long SPIKE_NANOS = 20000000L;
+    private static final int NEAR_GUARANTEED = 8;
     private static final int CATCHUP_PER_CALL = 4;
     private static final int CATCHUP_MAX_PENDING = 4;
 
@@ -81,10 +82,11 @@ public final class FastChunkScheduler {
                 continue;
             }
 
-            float distSq = chunk.squaredDistanceTo(camera);
-            if (distSq <= NEAR_DISTANCE_SQ) {
-                nearCount = addNear(chunk, distSq, nearCount);
+            float boundsDistSq = distSqToBounds(chunk, camera);
+            if (boundsDistSq <= NEAR_BOUNDS_DIST_SQ) {
+                nearCount = addNear(chunk, boundsDistSq, nearCount);
             } else if (!FastChunkWorkers.isPending(chunk)) {
+                float distSq = chunk.squaredDistanceTo(camera);
                 double key = distSq + (chunk.inFrustum ? 0.0 : OUT_OF_VIEW_PENALTY);
                 farCount = addFar(chunk, key, farCount);
                 if (catchUp) {
@@ -104,7 +106,9 @@ public final class FastChunkScheduler {
             if (!chunk.dirty) {
                 continue;
             }
-            if (!force && rebuiltNear > 0 && System.nanoTime() >= deadline) {
+            boolean darkOnly = ((FastChunkWorkers.ChunkStampAccess) chunk).fastChunks$getBuiltDark() != FastChunksState.darkVersion;
+            int guaranteed = darkOnly ? 1 : NEAR_GUARANTEED;
+            if (!force && rebuiltNear >= guaranteed && System.nanoTime() >= deadline) {
                 continue;
             }
             ((FastChunkWorkers.ChunkStampAccess) chunk).fastChunks$incrementDirtyStamp();
@@ -212,6 +216,13 @@ public final class FastChunkScheduler {
         }
 
         return kept == 0 && FastChunkWorkers.inFlightCount() == 0 && !FastChunkWorkers.hasReadyChunks();
+    }
+
+    private static float distSqToBounds(ChunkBuilder c, LivingEntity cam) {
+        double dx = cam.x < c.x ? c.x - cam.x : (cam.x > c.x + c.sizeX ? cam.x - (c.x + c.sizeX) : 0.0);
+        double dy = cam.y < c.y ? c.y - cam.y : (cam.y > c.y + c.sizeY ? cam.y - (c.y + c.sizeY) : 0.0);
+        double dz = cam.z < c.z ? c.z - cam.z : (cam.z > c.z + c.sizeZ ? cam.z - (c.z + c.sizeZ) : 0.0);
+        return (float) (dx * dx + dy * dy + dz * dz);
     }
 
     private static String ms(long nanos) {

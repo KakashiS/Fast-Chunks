@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
@@ -26,6 +27,9 @@ public abstract class VboPoolMixin {
 
     @Unique
     private boolean fastChunks$growOnDemand;
+
+    @Unique
+    private int fastChunks$maxIndexCount;
 
     @Inject(method = "expandVbo", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private void fastChunks$expand(int sizeMin, CallbackInfo ci) {
@@ -63,5 +67,31 @@ public abstract class VboPoolMixin {
             grown.put(current);
             this.bufferIndirect = grown;
         }
+    }
+
+    @Inject(method = "upload", at = @At("TAIL"), remap = false, require = 0)
+    private void fastChunks$trackMaxIndices(@Coerce Object drawMode, @Coerce Object range, CallbackInfo ci) {
+        int pos = this.bufferIndirect.position();
+        if (pos >= 5) {
+            int count = this.bufferIndirect.get(pos - 5);
+            if (count > this.fastChunks$maxIndexCount) {
+                this.fastChunks$maxIndexCount = count;
+            }
+        }
+    }
+
+    @ModifyArg(
+            method = "drawAll",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/mine_diver/smoothbeta/client/render/IndexBuffer;bindAndGrow"
+            ),
+            index = 0,
+            remap = false,
+            require = 0
+    )
+    private int fastChunks$clampIndexBuffer(int requested) {
+        int max = this.fastChunks$maxIndexCount;
+        return max > 0 ? Math.min(requested, max) : requested;
     }
 }

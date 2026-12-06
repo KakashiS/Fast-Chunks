@@ -55,7 +55,7 @@ public final class FastChunkWorkers {
     private static final int WORKER_COUNT = FastChunksConfig.MAX_WORKERS;
     private static final long SLOW_UPLOAD_NANOS = 8000000L;
     private static final int WORKER_INITIAL_WORDS = 262144;
-    private static final int WORKER_SHRINK_WORDS = 1 << 21;
+    private static final int WORKER_SHRINK_WORDS = 1 << 20;
     private static volatile int workerWordLimit = 2097152;
     private static final WorkerContext[] CONTEXTS = new WorkerContext[WORKER_COUNT + 1];
     private static final AtomicBoolean ERROR_LOGGED = new AtomicBoolean();
@@ -520,8 +520,9 @@ public final class FastChunkWorkers {
 
     public static BiomeSource getWorkerBiomeSource(World world) {
         WorkerContext ctx = currentContext();
-        if (ctx == null) {
-            return world.method_1781();
+        BiomeSource shared = world.method_1781();
+        if (ctx == null || shared == null || shared.getClass() != BiomeSource.class) {
+            return shared;
         }
         BiomeSource own = ctx.biomeSource;
         if (own == null || ctx.biomeWorld.get() != world) {
@@ -679,14 +680,17 @@ public final class FastChunkWorkers {
         final long neighborAge = debugEnabled ? FastChunkGovernor.neighborAgeMs(chunk) : -1L;
         chunk.dirty = false;
         ((ChunkStampAccess) chunk).fastChunks$setBuiltDark(FastChunksState.darkVersion);
-        if (catchUp) {
+        final boolean dedicated = catchUp || (CATCHUP_PENDING.get() == 0 && LIMIT.availablePermits() <= 0 && catchUpAvailable());
+        if (dedicated) {
             CATCHUP_PENDING.incrementAndGet();
-            CATCHUP_TOTAL.incrementAndGet();
+            if (catchUp) {
+                CATCHUP_TOTAL.incrementAndGet();
+            }
         }
         FastChunksDebug.onSubmit();
 
-        (catchUp ? CATCHUP_EXECUTOR : EXECUTOR).execute(() -> {
-            if (!catchUp) {
+        (dedicated ? CATCHUP_EXECUTOR : EXECUTOR).execute(() -> {
+            if (!dedicated) {
                 LIMIT.acquireUninterruptibly();
             }
             long start = System.nanoTime();
@@ -809,7 +813,7 @@ public final class FastChunkWorkers {
                     t.printStackTrace();
                 }
             } finally {
-                if (catchUp) {
+                if (dedicated) {
                     CATCHUP_PENDING.decrementAndGet();
                 } else {
                     LIMIT.release();

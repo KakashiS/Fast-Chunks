@@ -373,8 +373,12 @@ public final class FastChunksDebug {
                 continue;
             }
             int[] b = ld.rawBuffer;
-            int end = ld.bufferPosition - 7;
-            for (int i = 0; i < end; i += 8) {
+            int stride = ld.vertexCount > 0 ? ld.bufferPosition / ld.vertexCount : 8;
+            if (stride < 6) {
+                continue;
+            }
+            int end = ld.bufferPosition - stride + 1;
+            for (int i = 0; i < end; i += stride) {
                 int color = b[i + 5];
                 int r = color & 255;
                 int g = (color >> 8) & 255;
