@@ -51,5 +51,5 @@ Fast Chunks changes this:
 - **Compatibility:** supports StationAPI block models. Mods with custom block rendering may glitch on worker threads - if you see missing or broken blocks, turn off *Multithreaded Building*.
 - **First-time hitches:** occasional short hitches when drawing a large area for the first time come from the graphics driver creating new buffers, not this mod.
 
+Fast Chunks - Mod showcase: https://youtu.be/AaLEonxxbZs
 
-<iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/AaLEonxxbZs" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
