@@ -1,8 +1,4 @@
-import org.gradle.internal.extensions.stdlib.toDefaultLowerCase
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.URI
-import java.net.URL
 
 plugins {
     id("maven-publish")
@@ -22,11 +18,6 @@ loom {
 //	accessWidenerPath = file("src/main/resources/examplemod.accesswidener")
 
     runs {
-        configureEach {
-            if (name == "client") {
-                vmArg("-XX:StartFlightRecording=filename=fast_chunks.jfr,settings=profile,dumponexit=true")
-            }
-        }
         // If you want to make a testmod for your mod, right click on src, and create a new folder with the same name as source() below.
         // Intellij should give suggestions for testmod folders.
         register("testClient") {
@@ -119,7 +110,7 @@ java {
 
 tasks.withType<Jar> {
     from("LICENSE") {
-        rename { "${it}_${project.properties["archivesBaseName"]}" }
+        rename { "${it}_${project.properties["archives_base_name"]}" }
     }
 }
 
