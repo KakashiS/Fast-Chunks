@@ -335,7 +335,13 @@ public final class FastChunkWorkers {
     }
 
     private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(WORKER_COUNT, r -> {
-        final int idx = THREAD_ID.getAndIncrement();
+        Thread current = Thread.currentThread();
+        final int idx;
+        if (current instanceof WorkerThread && ((WorkerThread) current).index < WORKER_COUNT) {
+            idx = ((WorkerThread) current).index;
+        } else {
+            idx = THREAD_ID.getAndIncrement() % WORKER_COUNT;
+        }
         Thread t = new WorkerThread(r, idx);
         t.setDaemon(true);
         t.setPriority(Thread.NORM_PRIORITY - 1);
@@ -571,12 +577,12 @@ public final class FastChunkWorkers {
         if (ld.uploaded) {
             return true;
         }
-        ld.uploaded = true;
         TessellatorAccessor tessAcc = (TessellatorAccessor) Tessellator.INSTANCE;
         int[] mainBuf = tessAcc.fastChunks$getBuffer();
         if (mainBuf.length < ld.bufferPosition) {
             return false;
         }
+        ld.uploaded = true;
         System.arraycopy(ld.rawBuffer, 0, mainBuf, 0, ld.bufferPosition);
         tessAcc.fastChunks$setBufferPosition(ld.bufferPosition);
         tessAcc.fastChunks$setVertexCount(ld.vertexCount);

@@ -27,8 +27,7 @@ public class BlockRenderManagerMixin {
                     value = "FIELD",
                     target = "Lnet/minecraft/client/render/Tessellator;INSTANCE:Lnet/minecraft/client/render/Tessellator;",
                     opcode = Opcodes.GETSTATIC
-            ),
-            require = 0
+            )
     )
     private Tessellator fastChunks$redirectTessellator() {
         return FastChunkWorkers.getActiveTessellator();
@@ -51,7 +50,7 @@ public class BlockRenderManagerMixin {
         return block.getColorMultiplier(view, x, y, z);
     }
 
-    @Inject(method = "render(Lnet/minecraft/block/Block;III)Z", at = @At("HEAD"), cancellable = true, require = 0)
+    @Inject(method = "render(Lnet/minecraft/block/Block;III)Z", at = @At("HEAD"), cancellable = true)
     private void fastChunks$blockBegin(Block block, int x, int y, int z, CallbackInfoReturnable<Boolean> cir) {
         if (FastChunkWorkers.isUploading()) {
             cir.setReturnValue(FastChunkWorkers.injectPrebuiltLayer(block.getRenderLayer()));
@@ -76,7 +75,7 @@ public class BlockRenderManagerMixin {
         }
     }
 
-    @Inject(method = "render(Lnet/minecraft/block/Block;III)Z", at = @At("RETURN"), require = 0)
+    @Inject(method = "render(Lnet/minecraft/block/Block;III)Z", at = @At("RETURN"))
     private void fastChunks$blockEnd(Block block, int x, int y, int z, CallbackInfoReturnable<Boolean> cir) {
         FastChunkWorkers.clearThreadBlockLight();
     }
