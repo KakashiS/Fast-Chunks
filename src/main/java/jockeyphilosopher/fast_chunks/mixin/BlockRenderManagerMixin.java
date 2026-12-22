@@ -1,5 +1,6 @@
 package jockeyphilosopher.fast_chunks.mixin;
 
+import jockeyphilosopher.fast_chunks.FastChunkCompat;
 import jockeyphilosopher.fast_chunks.FastChunkWorkers;
 import jockeyphilosopher.fast_chunks.FastChunksState;
 import net.minecraft.block.Block;
@@ -65,8 +66,8 @@ public class BlockRenderManagerMixin {
             return;
         }
         FastChunkWorkers.setThreadBlockLight(this.blockView, block, x, y, z);
-        if (FastChunkWorkers.isWorkerThread() && this.textureOverride < 0 && FastChunkWorkers.hasCustomBlockRenderer()) {
-            Boolean rendered = FastChunkWorkers.renderBlockInWorker(
+        if (FastChunkWorkers.isWorkerThread() && this.textureOverride < 0 && FastChunkCompat.hasCustomBlockRenderer()) {
+            Boolean rendered = FastChunkCompat.renderBlockInWorker(
                     (BlockRenderManager) (Object) this, this.blockView, block, x, y, z, !this.skipFaceCulling);
             if (rendered != null) {
                 FastChunkWorkers.clearThreadBlockLight();

@@ -69,7 +69,6 @@ public final class FastChunksState {
     private static boolean cullKeyWas;
     private static boolean workerKeyWas;
     private static boolean debugKeyWas;
-    private static boolean snapshotKeyWas;
     private static boolean modeKeyWas;
     private static boolean fpsKeyWas;
     private static boolean threadsKeyWas;
@@ -266,13 +265,6 @@ public final class FastChunksState {
             }
             debugKeyWas = debugKey;
 
-            boolean snapshotKey = ctrl && Keyboard.isKeyDown(Keyboard.KEY_F7);
-            if (snapshotKey && !snapshotKeyWas) {
-                FastChunksDebug.requestSnapshot();
-                appendToFile("debug snapshot requested");
-            }
-            snapshotKeyWas = snapshotKey;
-
             boolean modeKey = ctrl && Keyboard.isKeyDown(Keyboard.KEY_F8);
             if (modeKey && !modeKeyWas) {
                 int previousMode = mode;
@@ -323,7 +315,6 @@ public final class FastChunksState {
     public static void onWorldChange() {
         FastChunkWorkers.clearWorldState();
         FastChunkGovernor.clearWorldState();
-        FastChunksDebug.clearWorldState();
         cacheView = null;
         rbDepth = 0;
         loadDepth = 0;
@@ -408,7 +399,7 @@ public final class FastChunksState {
     }
 
     public static boolean cullEnclosedActive() {
-        return (rbDepth > 0 || FastChunkWorkers.isWorkerThread() || FastChunkWorkers.isVerifying())
+        return (rbDepth > 0 || FastChunkWorkers.isWorkerThread() || FastChunkMesher.isVerifying())
                 && mode != MODE_OFF && cullEnabled;
     }
 
@@ -452,7 +443,7 @@ public final class FastChunksState {
                     && opaqueNeighborWorker(ctx, view, x, y, z - 1)
                     && opaqueNeighborWorker(ctx, view, x, y, z + 1);
         }
-        if (FastChunkWorkers.isVerifying()) {
+        if (FastChunkMesher.isVerifying()) {
             return computeOpaque(view, x - 1, y, z)
                     && computeOpaque(view, x + 1, y, z)
                     && computeOpaque(view, x, y - 1, z)

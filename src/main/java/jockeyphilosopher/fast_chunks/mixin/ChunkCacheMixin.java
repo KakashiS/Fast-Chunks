@@ -26,7 +26,7 @@ public abstract class ChunkCacheMixin implements FastChunkGovernor.LoadedAccess 
         boolean fresh = !this.isChunkLoaded(chunkX, chunkZ);
         FastChunkGovernor.register(this);
         FastChunksState.loadBegin(fresh);
-        FastChunkGovernor.noteLoadBegin(fresh, chunkX, chunkZ);
+        FastChunkGovernor.noteLoadBegin(fresh);
     }
 
     @Inject(method = "loadChunk", at = @At("RETURN"))

@@ -1,5 +1,6 @@
 package jockeyphilosopher.fast_chunks.mixin;
 
+import jockeyphilosopher.fast_chunks.FastChunkCompat;
 import jockeyphilosopher.fast_chunks.FastChunkWorkers;
 import net.minecraft.block.Block;
 import net.minecraft.world.BlockView;
@@ -16,7 +17,7 @@ public class BlockMixin {
         Block self = (Block) (Object) this;
         int light = FastChunkWorkers.getThreadBlockLight(self);
         if (light < 0) {
-            light = FastChunkWorkers.computeBlockLight(blockView, self, x, y, z);
+            light = FastChunkCompat.computeBlockLight(blockView, self, x, y, z);
         }
         cir.setReturnValue(blockView.getNaturalBrightness(x, y, z, light));
     }

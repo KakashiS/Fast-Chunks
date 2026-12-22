@@ -111,10 +111,7 @@ public final class FastChunkScheduler {
             if (!force && rebuiltNear >= guaranteed && System.nanoTime() >= deadline) {
                 continue;
             }
-            ((FastChunkWorkers.ChunkStampAccess) chunk).fastChunks$incrementDirtyStamp();
-            ((FastChunkWorkers.ChunkStampAccess) chunk).fastChunks$setBuiltDark(FastChunksState.darkVersion);
-            chunk.rebuild();
-            chunk.dirty = false;
+            rebuildOnMain(chunk);
             rebuiltNear++;
             FastChunksDebug.onNearRebuild();
         }
@@ -156,26 +153,18 @@ public final class FastChunkScheduler {
                         continue;
                     }
                 }
-                if (mode == 2) {
-                    if (System.nanoTime() < deadline) {
-                        ((FastChunkWorkers.ChunkStampAccess) chunk).fastChunks$incrementDirtyStamp();
-                        ((FastChunkWorkers.ChunkStampAccess) chunk).fastChunks$setBuiltDark(FastChunksState.darkVersion);
-                        chunk.rebuild();
-                        chunk.dirty = false;
-                        fallback++;
-                        FastChunksDebug.onFarFallback();
-                    }
-                } else if (FastChunkWorkers.inFlightCount() < (mode == 1 ? 1 : MAX_IN_FLIGHT)) {
+                boolean onMain = mode == 2;
+                if (!onMain && FastChunkWorkers.inFlightCount() < (mode == 1 ? 1 : MAX_IN_FLIGHT)) {
                     if (FastChunkWorkers.submitRebuild(chunk)) {
                         submitted++;
-                    } else if (System.nanoTime() < deadline) {
-                        ((FastChunkWorkers.ChunkStampAccess) chunk).fastChunks$incrementDirtyStamp();
-                        ((FastChunkWorkers.ChunkStampAccess) chunk).fastChunks$setBuiltDark(FastChunksState.darkVersion);
-                        chunk.rebuild();
-                        chunk.dirty = false;
-                        fallback++;
-                        FastChunksDebug.onFarFallback();
+                    } else {
+                        onMain = true;
                     }
+                }
+                if (onMain && (System.nanoTime() < deadline || (mode == 2 && i == 0))) {
+                    rebuildOnMain(chunk);
+                    fallback++;
+                    FastChunksDebug.onFarFallback();
                 }
             }
         }
@@ -216,6 +205,14 @@ public final class FastChunkScheduler {
         }
 
         return kept == 0 && FastChunkWorkers.inFlightCount() == 0 && !FastChunkWorkers.hasReadyChunks();
+    }
+
+    private static void rebuildOnMain(ChunkBuilder chunk) {
+        FastChunkWorkers.ChunkStampAccess access = (FastChunkWorkers.ChunkStampAccess) chunk;
+        access.fastChunks$incrementDirtyStamp();
+        access.fastChunks$setBuiltDark(FastChunksState.darkVersion);
+        chunk.rebuild();
+        chunk.dirty = false;
     }
 
     private static float distSqToBounds(ChunkBuilder c, LivingEntity cam) {

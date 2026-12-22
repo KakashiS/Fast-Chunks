@@ -27,7 +27,7 @@ public class WorldRendererMixin {
         if (FastChunksState.reentry) {
             return;
         }
-        FastChunksDebug.tickMainThread(this.dirtyChunks, camera);
+        FastChunksDebug.tickMainThread(this.dirtyChunks.size());
         if (FastChunksState.mode == FastChunksState.MODE_FAST) {
             long start = System.nanoTime();
             int updatesBefore = ChunkBuilder.chunkUpdates;

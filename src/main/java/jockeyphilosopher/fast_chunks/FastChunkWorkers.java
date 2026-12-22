@@ -1,9 +1,6 @@
 package jockeyphilosopher.fast_chunks;
 
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
@@ -14,13 +11,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import jockeyphilosopher.fast_chunks.mixin.TessellatorAccessor;
 import net.minecraft.block.Block;
 import net.minecraft.client.render.Tessellator;
 import net.minecraft.client.render.block.BlockRenderManager;
 import net.minecraft.client.render.chunk.ChunkBuilder;
-import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.BlockView;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldRegion;
@@ -62,12 +57,6 @@ public final class FastChunkWorkers {
     private static final AtomicInteger THREAD_ID = new AtomicInteger(0);
     private static final AtomicInteger SLOW_UPLOAD_LOGS = new AtomicInteger();
 
-    private static final int POOL_MIN_SHIFT = 10;
-    private static final int POOL_MAX_SHIFT = 26;
-    private static final long POOL_MAX_BYTES = 32L * 1024L * 1024L;
-    private static final ConcurrentLinkedQueue<int[]>[] POOL = createPool();
-    private static final AtomicLong POOL_BYTES = new AtomicLong();
-
     private static final AtomicInteger CATCHUP_PENDING = new AtomicInteger();
     private static final AtomicInteger CATCHUP_TOTAL = new AtomicInteger();
 
@@ -91,162 +80,21 @@ public final class FastChunkWorkers {
     private static int appliedLimit = normalLimit();
     private static final ResizableSemaphore LIMIT = new ResizableSemaphore(appliedLimit);
 
-    private static final ConcurrentHashMap<ChunkBuilder, Boolean> IN_FLIGHT = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<ChunkBuilder, Integer> IN_FLIGHT = new ConcurrentHashMap<>();
     private static final ConcurrentLinkedQueue<CompiledChunk> READY_QUEUE = new ConcurrentLinkedQueue<>();
     private static final ConcurrentLinkedQueue<ChunkBuilder> FAILED_QUEUE = new ConcurrentLinkedQueue<>();
     private static final ConcurrentHashMap<ChunkBuilder, Integer> FAILED_STAMPS = new ConcurrentHashMap<>();
 
-    private static final byte[] MODEL_KIND = new byte[4096];
-
-    private static final int[] DIR_X = {1, -1, 0, 0, 0, 0};
-    private static final int[] DIR_Y = {0, 0, 1, -1, 0, 0};
-    private static final int[] DIR_Z = {0, 0, 0, 0, 1, -1};
-
     private static boolean contextsInitialized;
-    private static boolean verifyingOnMain;
     private static WeakReference<World> lastWorld = new WeakReference<>(null);
     private static CompiledChunk activeUpload;
     private static Block mainLightBlock;
     private static int mainLightValue;
 
-    private static final Method SB_START_TERRAIN;
-    private static final Method SB_STOP_TERRAIN;
-    private static final boolean HAS_TERRAIN_HOOK;
-
-    private static final boolean HAS_FLATTENING_LIGHT;
-    private static final Class<?> BLOCK_STATE_VIEW_CLASS;
-    private static final Method GET_BLOCK_STATE_METHOD;
-    private static final Method GET_STATE_LUMINANCE_METHOD;
-
-    private static volatile boolean hasArsenic;
-    private static Constructor<?> bakedRendererCtor;
-    private static Field bakedRendererTessField;
-    private static Method renderBlockMethod;
-    private static Method getModelMethod;
-    private static Method isBuiltinMethod;
-    private static Object blockModelsInstance;
-    private static Class<?> blockWithWorldRendererClass;
-    private static Method renderWorldMethod;
-
-    @SuppressWarnings("unchecked")
-    private static ConcurrentLinkedQueue<int[]>[] createPool() {
-        ConcurrentLinkedQueue<int[]>[] pool = new ConcurrentLinkedQueue[POOL_MAX_SHIFT + 1];
-        for (int i = 0; i < pool.length; i++) {
-            pool[i] = new ConcurrentLinkedQueue<>();
-        }
-        return pool;
-    }
-
-    static {
-        Method start = null;
-        Method stop = null;
-        try {
-            for (Method m : Tessellator.class.getMethods()) {
-                if (m.getName().equals("smoothbeta_startRenderingTerrain") && m.getParameterCount() == 1) {
-                    start = m;
-                } else if (m.getName().equals("smoothbeta_stopRenderingTerrain") && m.getParameterCount() == 0) {
-                    stop = m;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        SB_START_TERRAIN = start;
-        SB_STOP_TERRAIN = stop;
-        HAS_TERRAIN_HOOK = start != null && stop != null;
-
-        Class<?> bsvClass = null;
-        Method getBs = null;
-        Method getLum = null;
-        boolean flatOk = false;
-        try {
-            bsvClass = Class.forName("net.modificationstation.stationapi.api.world.BlockStateView");
-            getBs = bsvClass.getMethod("getBlockState", int.class, int.class, int.class);
-            Class<?> bsClass = Class.forName("net.modificationstation.stationapi.api.block.BlockState");
-            getLum = bsClass.getMethod("getLuminance");
-            flatOk = true;
-        } catch (Throwable ignored) {
-        }
-        BLOCK_STATE_VIEW_CLASS = bsvClass;
-        GET_BLOCK_STATE_METHOD = getBs;
-        GET_STATE_LUMINANCE_METHOD = getLum;
-        HAS_FLATTENING_LIGHT = flatOk;
-    }
-
-    private static int[] acquireBuffer(int[] src, int length) {
-        int shift = Math.max(POOL_MIN_SHIFT, 32 - Integer.numberOfLeadingZeros(length - 1));
-        if (shift > POOL_MAX_SHIFT) {
-            return Arrays.copyOf(src, length);
-        }
-        int[] buf = POOL[shift].poll();
-        if (buf != null) {
-            POOL_BYTES.addAndGet(-(long) buf.length * 4L);
-        } else {
-            buf = new int[1 << shift];
-        }
-        System.arraycopy(src, 0, buf, 0, length);
-        return buf;
-    }
-
-    private static void releaseBuffer(int[] buf) {
-        if (buf == null) {
-            return;
-        }
-        int len = buf.length;
-        if (len < (1 << POOL_MIN_SHIFT) || Integer.bitCount(len) != 1) {
-            return;
-        }
-        int shift = Integer.numberOfTrailingZeros(len);
-        if (shift > POOL_MAX_SHIFT) {
-            return;
-        }
-        long bytes = (long) len * 4L;
-        if (POOL_BYTES.get() + bytes > POOL_MAX_BYTES) {
-            return;
-        }
-        POOL_BYTES.addAndGet(bytes);
-        POOL[shift].offer(buf);
-    }
-
     private static void releaseLayers(CompiledChunk c) {
         for (LayerData ld : c.layers) {
-            releaseBuffer(ld.rawBuffer);
+            FastChunkBufferPool.release(ld.rawBuffer);
             ld.rawBuffer = null;
-        }
-    }
-
-    private static void initArsenic() {
-        try {
-            Class<?> rendererClass = Class.forName("net.modificationstation.stationapi.impl.client.arsenic.renderer.render.BakedModelRendererImpl");
-            Constructor<?> ctor = rendererClass.getDeclaredConstructor();
-            ctor.setAccessible(true);
-            Field tessField = rendererClass.getDeclaredField("tessellator");
-            tessField.setAccessible(true);
-
-            Class<?> blockStateClass = Class.forName("net.modificationstation.stationapi.api.block.BlockState");
-            Method renderBlock = rendererClass.getMethod("renderBlock", blockStateClass, BlockPos.class, BlockView.class, boolean.class, Random.class);
-
-            Class<?> srApiClass = Class.forName("net.modificationstation.stationapi.api.client.StationRenderAPI");
-            Object bmm = srApiClass.getMethod("getBakedModelManager").invoke(null);
-            Object blockModels = bmm.getClass().getMethod("getBlockModels").invoke(bmm);
-            Method getModel = blockModels.getClass().getMethod("getModel", blockStateClass);
-
-            Class<?> bakedModelClass = Class.forName("net.modificationstation.stationapi.api.client.render.model.BakedModel");
-            Method isBuiltin = bakedModelClass.getMethod("isBuiltin");
-
-            Class<?> bwwrClass = Class.forName("net.modificationstation.stationapi.api.client.model.block.BlockWithWorldRenderer");
-            Method renderWorld = bwwrClass.getMethod("renderWorld", BlockRenderManager.class, BlockView.class, int.class, int.class, int.class);
-
-            bakedRendererCtor = ctor;
-            bakedRendererTessField = tessField;
-            renderBlockMethod = renderBlock;
-            getModelMethod = getModel;
-            isBuiltinMethod = isBuiltin;
-            blockModelsInstance = blockModels;
-            blockWithWorldRendererClass = bwwrClass;
-            renderWorldMethod = renderWorld;
-            hasArsenic = true;
-        } catch (Throwable t) {
-            hasArsenic = false;
         }
     }
 
@@ -277,6 +125,7 @@ public final class FastChunkWorkers {
         public boolean hasColor;
         public boolean hasNormals;
         public boolean renderedAnything;
+        public boolean started;
         public boolean uploaded;
     }
 
@@ -291,13 +140,6 @@ public final class FastChunkWorkers {
         public final LayerData[] layers = {new LayerData(), new LayerData()};
         public long buildNanos;
         public boolean skyUsed;
-        public FastChunksDebug.DarkEmitter darkEmitter;
-        public long lightHashStart;
-        public long lightHashEnd;
-        public byte[] lightCells;
-        public long neighborAgeMs = -1L;
-        public int darkVerts;
-        public int totalVerts;
 
         public CompiledChunk(ChunkBuilder chunk, WorldRegion region, int stamp, boolean verify) {
             this.chunk = chunk;
@@ -375,25 +217,16 @@ public final class FastChunkWorkers {
     private static void ensureContextsOnMainThread() {
         if (!contextsInitialized) {
             contextsInitialized = true;
-            initArsenic();
+            FastChunkCompat.init();
             workerWordLimit = Math.max(WORKER_INITIAL_WORDS, ((TessellatorAccessor) Tessellator.INSTANCE).fastChunks$getBufferSize());
             for (int i = 0; i <= WORKER_COUNT; i++) {
                 Tessellator tess = TessellatorAccessor.fastChunks$create(WORKER_INITIAL_WORDS);
-                Object bmr = null;
-                if (hasArsenic) {
-                    try {
-                        bmr = bakedRendererCtor.newInstance();
-                        bakedRendererTessField.set(bmr, tess);
-                    } catch (Throwable t) {
-                        t.printStackTrace();
-                    }
-                }
-                CONTEXTS[i] = new WorkerContext(tess, bmr);
+                CONTEXTS[i] = new WorkerContext(tess, FastChunkCompat.createModelRenderer(tess));
             }
         }
     }
 
-    private static void resetTessellator(Tessellator tess) {
+    static void resetTessellator(Tessellator tess) {
         TessellatorAccessor acc = (TessellatorAccessor) tess;
         acc.fastChunks$setDrawing(false);
         acc.fastChunks$setVertexCount(0);
@@ -404,76 +237,11 @@ public final class FastChunkWorkers {
             acc.fastChunks$setBuffer(new int[WORKER_INITIAL_WORDS]);
             acc.fastChunks$setBufferSize(WORKER_INITIAL_WORDS);
         }
-        if (HAS_TERRAIN_HOOK) {
-            try {
-                SB_STOP_TERRAIN.invoke(tess);
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    public static boolean hasCustomBlockRenderer() {
-        return hasArsenic && HAS_FLATTENING_LIGHT;
-    }
-
-    public static Boolean renderBlockInWorker(BlockRenderManager brm, BlockView view, Block block, int x, int y, int z, boolean cull) {
-        int id = block.id;
-        if (id >= 0 && id < MODEL_KIND.length && MODEL_KIND[id] == 1) {
-            return null;
-        }
-        WorkerContext ctx = currentContext();
-        if (ctx == null || ctx.bakedModelRenderer == null || GET_BLOCK_STATE_METHOD == null) {
-            return null;
-        }
-        try {
-            Object state = GET_BLOCK_STATE_METHOD.invoke(view, x, y, z);
-            Object model = getModelMethod.invoke(blockModelsInstance, state);
-            boolean builtin = (Boolean) isBuiltinMethod.invoke(model);
-            if (!builtin) {
-                if (id >= 0 && id < MODEL_KIND.length) {
-                    MODEL_KIND[id] = 2;
-                }
-                return (Boolean) renderBlockMethod.invoke(ctx.bakedModelRenderer, state, new BlockPos(x, y, z), view, cull, ctx.random);
-            } else if (blockWithWorldRendererClass.isInstance(block)) {
-                if (id >= 0 && id < MODEL_KIND.length) {
-                    MODEL_KIND[id] = 2;
-                }
-                block.updateBoundingBox(view, x, y, z);
-                return (Boolean) renderWorldMethod.invoke(block, brm, view, x, y, z);
-            }
-            if (id >= 0 && id < 256 && block.getClass().getName().startsWith("net.minecraft.")) {
-                MODEL_KIND[id] = 1;
-            }
-            return null;
-        } catch (Throwable t) {
-            if (ERROR_LOGGED.compareAndSet(false, true)) {
-                t.printStackTrace();
-            }
-            return null;
-        }
-    }
-
-    public static int computeBlockLight(BlockView view, Block block, int x, int y, int z) {
-        if (block == null) {
-            return 0;
-        }
-        if (HAS_FLATTENING_LIGHT && view != null
-                && (block.id >= 256 || !block.getClass().getName().startsWith("net.minecraft."))
-                && BLOCK_STATE_VIEW_CLASS.isInstance(view)) {
-            try {
-                Object state = GET_BLOCK_STATE_METHOD.invoke(view, x, y, z);
-                if (state != null) {
-                    return (Integer) GET_STATE_LUMINANCE_METHOD.invoke(state);
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        return (block.id >= 0 && block.id < Block.BLOCKS_LIGHT_LUMINANCE.length)
-                ? Block.BLOCKS_LIGHT_LUMINANCE[block.id] : 0;
+        FastChunkCompat.stopTerrain(tess);
     }
 
     public static void setThreadBlockLight(BlockView view, Block block, int x, int y, int z) {
-        int light = computeBlockLight(view, block, x, y, z);
+        int light = FastChunkCompat.computeBlockLight(view, block, x, y, z);
         WorkerContext ctx = currentContext();
         if (ctx != null) {
             ctx.lightBlock = block;
@@ -509,10 +277,6 @@ public final class FastChunkWorkers {
 
     public static boolean isWorkerThread() {
         return Thread.currentThread() instanceof WorkerThread;
-    }
-
-    public static boolean isVerifying() {
-        return verifyingOnMain && !isWorkerThread();
     }
 
     public static WorkerContext getContext() {
@@ -593,31 +357,6 @@ public final class FastChunkWorkers {
         return true;
     }
 
-    private static FastChunksDebug.DarkEmitter findDarkEmitter(
-            ChunkBuilder chunk, int stamp, WorldRegion region, Block block, int blockId, int x, int y, int z) {
-        int emit = computeBlockLight(region, block, x, y, z);
-        if (emit < 10) {
-            return null;
-        }
-        int expected = emit - 1;
-        for (int i = 0; i < 6; i++) {
-            int nx = x + DIR_X[i];
-            int ny = y + DIR_Y[i];
-            int nz = z + DIR_Z[i];
-            if (ny < 0 || ny > 127) {
-                continue;
-            }
-            if (region.getBlockId(nx, ny, nz) == 0) {
-                int raw = region.getRawBrightness(nx, ny, nz);
-                if (raw < expected - 1) {
-                    float nat = region.getNaturalBrightness(nx, ny, nz, 0);
-                    return new FastChunksDebug.DarkEmitter(chunk, stamp, blockId, expected, x, y, z, nx, ny, nz, raw, nat);
-                }
-            }
-        }
-        return null;
-    }
-
     public static boolean submitRebuild(ChunkBuilder chunk) {
         return submitRebuild(chunk, false);
     }
@@ -662,7 +401,8 @@ public final class FastChunkWorkers {
         }
 
         ensureContextsOnMainThread();
-        if (IN_FLIGHT.putIfAbsent(chunk, Boolean.TRUE) != null) {
+        final int stamp = ((ChunkStampAccess) chunk).fastChunks$getDirtyStamp();
+        if (IN_FLIGHT.putIfAbsent(chunk, stamp) != null) {
             FastChunksDebug.onSubmitBusy();
             return false;
         }
@@ -679,11 +419,7 @@ public final class FastChunkWorkers {
             throw e;
         }
 
-        final int stamp = ((ChunkStampAccess) chunk).fastChunks$getDirtyStamp();
-        final boolean debugEnabled = FastChunksDebug.isEnabled();
         final boolean verifyThis = FastChunksDebug.shouldVerifyChunk();
-        final boolean sampleCells = debugEnabled && FastChunksDebug.shouldSampleCells();
-        final long neighborAge = debugEnabled ? FastChunkGovernor.neighborAgeMs(chunk) : -1L;
         chunk.dirty = false;
         ((ChunkStampAccess) chunk).fastChunks$setBuiltDark(FastChunksState.darkVersion);
         final boolean dedicated = catchUp || (CATCHUP_PENDING.get() == 0 && LIMIT.availablePermits() <= 0 && catchUpAvailable());
@@ -716,87 +452,26 @@ public final class FastChunkWorkers {
                 ctx.lightBlock = null;
                 initWorkerEncloseCache(ctx, x0, y0, z0, chunk.sizeX, chunk.sizeY, chunk.sizeZ);
 
-                CompiledChunk result = new CompiledChunk(chunk, debugEnabled ? region : null, stamp, verifyThis);
-                if (debugEnabled) {
-                    result.neighborAgeMs = neighborAge;
-                    result.lightHashStart = FastChunksDebug.lightHash(region, x0, y0, z0, chunk.sizeX, chunk.sizeY, chunk.sizeZ, null);
-                }
+                CompiledChunk result = new CompiledChunk(chunk, verifyThis ? region : null, stamp, verifyThis);
                 ctx.skyUsed = false;
                 BlockRenderManager renderManager = new BlockRenderManager(region);
                 Tessellator tess = ctx.tessellator;
-                TessellatorAccessor acc = (TessellatorAccessor) tess;
 
                 for (int layer = 0; layer < 2; layer++) {
-                    boolean hasNextLayer = false;
-                    boolean renderedAny = false;
-                    boolean started = false;
-
-                    for (int by = y0; by < y1; by++) {
-                        for (int bz = z0; bz < z1; bz++) {
-                            for (int bx = x0; bx < x1; bx++) {
-                                int blockId = region.getBlockId(bx, by, bz);
-                                if (blockId > 0) {
-                                    if (!started) {
-                                        started = true;
-                                        if (HAS_TERRAIN_HOOK) {
-                                            SB_START_TERRAIN.invoke(tess, new Object[]{null});
-                                        }
-                                        tess.startQuads();
-                                        tess.setOffset(-x0, -y0, -z0);
-                                        if (HAS_TERRAIN_HOOK) {
-                                            tess.translate(renderX, renderY, renderZ);
-                                        }
-                                    }
-
-                                    Block block = Block.BLOCKS[blockId];
-                                    if (debugEnabled && layer == 0 && result.darkEmitter == null) {
-                                        result.darkEmitter = findDarkEmitter(chunk, stamp, region, block, blockId, bx, by, bz);
-                                    }
-                                    int blockLayer = block.getRenderLayer();
-                                    if (blockLayer != layer) {
-                                        hasNextLayer = true;
-                                    } else {
-                                        if (FastChunksState.needsBoundsLock(block)) {
-                                            synchronized (block) {
-                                                renderedAny |= renderManager.render(block, bx, by, bz);
-                                            }
-                                        } else {
-                                            renderedAny |= renderManager.render(block, bx, by, bz);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     LayerData ld = result.layers[layer];
-                    if (started) {
-                        int pos = acc.fastChunks$getBufferPosition();
-                        if (renderedAny && pos > 0) {
-                            ld.rawBuffer = acquireBuffer(acc.fastChunks$getBuffer(), pos);
-                            ld.bufferPosition = pos;
-                            ld.vertexCount = acc.fastChunks$getVertexCount();
-                            ld.addedVertexCount = acc.fastChunks$getAddedVertexCount();
-                            ld.hasTexture = acc.fastChunks$getHasTexture();
-                            ld.hasColor = acc.fastChunks$getHasColor();
-                            ld.hasNormals = acc.fastChunks$getHasNormals();
-                            ld.renderedAnything = true;
-                        }
+                    boolean hasNextLayer = FastChunkMesher.buildLayer(tess, renderManager, region, result, layer, ld);
+                    if (ld.renderedAnything) {
+                        ld.rawBuffer = FastChunkBufferPool.copy(((TessellatorAccessor) tess).fastChunks$getBuffer(), ld.bufferPosition);
+                    }
+                    if (ld.started) {
                         resetTessellator(tess);
                     }
-
                     if (!hasNextLayer) {
                         break;
                     }
                 }
 
                 result.skyUsed = ctx.skyUsed;
-                if (debugEnabled) {
-                    byte[] cells = sampleCells ? FastChunksDebug.newLightCells(y0, chunk.sizeX, chunk.sizeY, chunk.sizeZ) : null;
-                    result.lightCells = cells;
-                    result.lightHashEnd = FastChunksDebug.lightHash(region, x0, y0, z0, chunk.sizeX, chunk.sizeY, chunk.sizeZ, cells);
-                    FastChunksDebug.fillDarkStats(result);
-                }
 
                 curStamp = ((ChunkStampAccess) chunk).fastChunks$getDirtyStamp();
                 if (curStamp == stamp) {
@@ -828,118 +503,12 @@ public final class FastChunkWorkers {
                     ctx.lightBlock = null;
                 }
                 if (!queued && !failed) {
-                    IN_FLIGHT.remove(chunk);
+                    IN_FLIGHT.remove(chunk, stamp);
                 }
             }
         });
 
         return true;
-    }
-
-    private static void verifyCompiledChunk(CompiledChunk compiled) {
-        WorldRegion region = compiled.region;
-        if (region == null) {
-            return;
-        }
-        Tessellator tess = Tessellator.INSTANCE;
-        TessellatorAccessor acc = (TessellatorAccessor) tess;
-        int minSize = Math.max(2097152, Math.max(compiled.layers[0].bufferPosition, compiled.layers[1].bufferPosition) * 2 + 65536);
-        int[] buf = acc.fastChunks$getBuffer();
-        if (buf.length < minSize) {
-            buf = new int[minSize];
-            acc.fastChunks$setBuffer(buf);
-            acc.fastChunks$setBufferSize(minSize);
-        }
-
-        verifyingOnMain = true;
-        boolean mismatch = false;
-        String detail = null;
-        try {
-            BlockRenderManager renderManager = new BlockRenderManager(region);
-            int x0 = compiled.x;
-            int y0 = compiled.y;
-            int z0 = compiled.z;
-            int x1 = x0 + compiled.sizeX;
-            int y1 = y0 + compiled.sizeY;
-            int z1 = z0 + compiled.sizeZ;
-
-            for (int layer = 0; layer < 2; layer++) {
-                boolean hasNextLayer = false;
-                boolean renderedAny = false;
-                boolean started = false;
-                try {
-                    for (int by = y0; by < y1; by++) {
-                        for (int bz = z0; bz < z1; bz++) {
-                            for (int bx = x0; bx < x1; bx++) {
-                                int blockId = region.getBlockId(bx, by, bz);
-                                if (blockId > 0) {
-                                    if (!started) {
-                                        started = true;
-                                        if (HAS_TERRAIN_HOOK) {
-                                            SB_START_TERRAIN.invoke(tess, new Object[]{null});
-                                        }
-                                        tess.startQuads();
-                                        tess.setOffset(-x0, -y0, -z0);
-                                        if (HAS_TERRAIN_HOOK) {
-                                            tess.translate(compiled.renderX, compiled.renderY, compiled.renderZ);
-                                        }
-                                    }
-                                    Block block = Block.BLOCKS[blockId];
-                                    if (block.getRenderLayer() != layer) {
-                                        hasNextLayer = true;
-                                    } else {
-                                        renderedAny |= renderManager.render(block, bx, by, bz);
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    LayerData ld = compiled.layers[layer];
-                    int refPos = started && renderedAny ? acc.fastChunks$getBufferPosition() : 0;
-                    int refVerts = started && renderedAny ? acc.fastChunks$getVertexCount() : 0;
-                    int wPos = ld.renderedAnything ? ld.bufferPosition : 0;
-                    int wVerts = ld.renderedAnything ? ld.vertexCount : 0;
-
-                    if (wPos != refPos || wVerts != refVerts) {
-                        mismatch = true;
-                        detail = "chunk=(" + x0 + "," + y0 + "," + z0 + ") layer=" + layer
-                                + " sizeDiff wPos=" + wPos + " mPos=" + refPos
-                                + " wVerts=" + wVerts + " mVerts=" + refVerts;
-                        break;
-                    } else if (wPos > 0) {
-                        int[] refBuf = acc.fastChunks$getBuffer();
-                        for (int i = 0; i < wPos; i++) {
-                            if (ld.rawBuffer[i] != refBuf[i]) {
-                                int field = i & 7;
-                                mismatch = true;
-                                detail = "chunk=(" + x0 + "," + y0 + "," + z0 + ") layer=" + layer
-                                        + " word=" + i + "(v=" + (i >> 3) + ",f=" + field + ")"
-                                        + " w=0x" + Integer.toHexString(ld.rawBuffer[i])
-                                        + " m=0x" + Integer.toHexString(refBuf[i]);
-                                break;
-                            }
-                        }
-                        if (mismatch) {
-                            break;
-                        }
-                    }
-                } finally {
-                    if (started) {
-                        resetTessellator(tess);
-                    }
-                }
-                if (!hasNextLayer) {
-                    break;
-                }
-            }
-            FastChunksDebug.onVerifyResult(mismatch, detail);
-        } catch (Throwable t) {
-            FastChunksDebug.log("VERIFY_ERR (" + compiled.x + "," + compiled.y + "," + compiled.z + "): " + t);
-        } finally {
-            verifyingOnMain = false;
-            mainLightBlock = null;
-        }
     }
 
     private static void initWorkerEncloseCache(WorkerContext ctx, int x, int y, int z, int sx, int sy, int sz) {
@@ -998,10 +567,7 @@ public final class FastChunkWorkers {
                 ctx.biomeWorld = new WeakReference<>(null);
             }
         }
-        for (ConcurrentLinkedQueue<int[]> queue : POOL) {
-            queue.clear();
-        }
-        POOL_BYTES.set(0L);
+        FastChunkBufferPool.clear();
     }
 
     public static int uploadReadyChunks(long deadlineNanos) {
@@ -1015,7 +581,7 @@ public final class FastChunkWorkers {
         CompiledChunk compiled;
         while ((compiled = READY_QUEUE.poll()) != null) {
             ChunkBuilder chunk = compiled.chunk;
-            IN_FLIGHT.remove(chunk);
+            IN_FLIGHT.remove(chunk, compiled.stamp);
 
             if (chunk.world == null || chunk.dirty || chunk.x != compiled.x || chunk.y != compiled.y || chunk.z != compiled.z) {
                 FastChunksDebug.onUploadSkipDirty(compiled.x, compiled.y, compiled.z, chunk.dirty);
@@ -1027,19 +593,6 @@ public final class FastChunkWorkers {
                 FastChunksDebug.onUploadSkipStamp(compiled.x, compiled.y, compiled.z, compiled.stamp, curStamp);
                 releaseLayers(compiled);
                 continue;
-            }
-
-            if (compiled.darkEmitter != null && compiled.region != null) {
-                FastChunksDebug.DarkEmitter de = compiled.darkEmitter;
-                try {
-                    de.rawUpload = compiled.region.getRawBrightness(de.nx, de.ny, de.nz);
-                    de.natUpload = compiled.region.getNaturalBrightness(de.nx, de.ny, de.nz, 0);
-                } catch (Throwable ignored) {
-                }
-                FastChunksDebug.recordDarkEmitter(de);
-            }
-            if (compiled.region != null) {
-                FastChunksDebug.onUploadCheck(compiled);
             }
 
             chunk.dirty = true;
@@ -1065,7 +618,8 @@ public final class FastChunkWorkers {
             }
             FastChunksDebug.onUpload();
             if (compiled.verify && FastChunksDebug.isVerify()) {
-                verifyCompiledChunk(compiled);
+                FastChunkMesher.verify(compiled);
+                mainLightBlock = null;
             }
             releaseLayers(compiled);
             uploaded++;
